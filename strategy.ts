@@ -19,6 +19,7 @@
 // batches produce byte-identical orders.
 
 import { BPS, type BotState, type Batch, type OrderInput, type Pubkey } from './vendor/makefun-bot.ts';
+import { shouldExit } from './risk.ts';
 
 export interface Params {
   stakeLamports: bigint;
@@ -189,15 +190,22 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
         const value = sellValue(pos.token_amount, res.vq, res.vt) - tx;
         const basis = pos.cost_lamports + h.txPaid;
         if (value > h.peak) h.peak = value;
-        let exit = false;
-        if (basis > 0n) {
-          if (value * BPS >= basis * (BPS + BigInt(p.tpBps))) exit = true;
-          if (value * BPS <= basis * (BPS - BigInt(p.slBps))) exit = true;
-          if (h.peak * BPS >= basis * (BPS + BigInt(p.trailArmBps)) &&
-              value * BPS <= h.peak * (BPS - BigInt(p.trailBps))) exit = true;
-        }
-        if (slot - h.opened >= p.maxHoldSlots) exit = true;
-        if (c !== undefined && c.devSold) exit = true;
+        const exit = shouldExit(
+          {
+            value,
+            basis,
+            peak: h.peak,
+            ageSlots: slot - h.opened,
+            devSold: c !== undefined && c.devSold,
+          },
+          {
+            takeProfitBps: p.tpBps,
+            stopLossBps: p.slBps,
+            trailArmBps: p.trailArmBps,
+            trailGiveBackBps: p.trailBps,
+            maxHoldSlots: p.maxHoldSlots,
+          },
+        );
         if (!exit) continue;
         orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: p.sellSlippageBps });
         selling.add(mint);
